@@ -1,0 +1,699 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_id": "aivue-prototype-question-bank-v1",
+  "description": "Original AI-VUE DSA questions covering every coding topic in the interview plan schema. Each item in questions is one question_bank document.",
+  "questions": [
+    {
+      "question_id": "dsa.longest-subarray-sum-k.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Longest Subarray With Sum K",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "arrays",
+        "prefix-sum",
+        "hash-map"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given an array of N integers and an integer K, find the length of the longest contiguous subarray whose elements sum to exactly K. Return 0 if no such subarray exists. The array may contain positive numbers, negative numbers and zeroes.",
+      "input_format": "First line contains N. Second line contains N integers. Third line contains K.",
+      "output_format": "Print the maximum length of a contiguous subarray with sum K.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "-1000000000 <= A[i] <= 1000000000",
+        "-200000000000000 <= K <= 200000000000000"
+      ],
+      "examples": [
+        {
+          "input": "5\n1 2 3 2 1\n6\n",
+          "output": "3\n",
+          "explanation": "The subarray [1, 2, 3] has sum 6 and length 3."
+        },
+        {
+          "input": "5\n1 -1 5 -2 3\n3\n",
+          "output": "4\n",
+          "explanation": "The subarray [1, -1, 5, -2] has sum 3."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "4\n1 2 3 4\n10\n",
+          "expected_output": "4\n"
+        },
+        {
+          "input": "5\n-1 -1 -1 -1 -1\n-3\n",
+          "expected_output": "3\n"
+        },
+        {
+          "input": "3\n0 0 0\n0\n",
+          "expected_output": "3\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    int n; cin >> n;\n    vector<long long> a(n);\n    for (auto &x : a) cin >> x;\n    long long k; cin >> k;\n    unordered_map<long long, int> first_index;\n    first_index[0] = -1;\n    long long prefix = 0;\n    int answer = 0;\n    for (int i = 0; i < n; ++i) {\n        prefix += a[i];\n        auto it = first_index.find(prefix - k);\n        if (it != first_index.end())\n            answer = max(answer, i - it->second);\n        if (first_index.find(prefix) == first_index.end())\n            first_index[prefix] = i;\n    }\n    cout << answer << '\\n';\n}"
+      },
+      "expected_approach": "Prefix sum with a hash map storing the earliest index of each prefix sum.",
+      "expected_complexity": {
+        "time": "O(N) expected",
+        "space": "O(N)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.pair-sum-sorted.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Count Pairs With Target Sum",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "arrays",
+        "two-pointers"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given a non-decreasing array and target K, count index pairs (i, j), i < j, whose values sum to K. Count pairs of indices separately even when values repeat.",
+      "input_format": "First line: N and K. Second line: N sorted integers.",
+      "output_format": "Print the number of valid index pairs.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "-10^9 <= A[i], K <= 10^9"
+      ],
+      "examples": [
+        {
+          "input": "6 6\n1 2 3 3 4 5\n",
+          "output": "3\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "4 4\n1 1 3 3\n",
+          "expected_output": "4\n"
+        },
+        {
+          "input": "3 20\n1 2 3\n",
+          "expected_output": "0\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n; long long k;cin>>n>>k;vector<long long>a(n);for(auto&x:a)cin>>x;int l=0,r=n-1;long long ans=0;while(l<r){long long s=a[l]+a[r];if(s<k)++l;else if(s>k)--r;else if(a[l]==a[r]){long long m=r-l+1;ans+=m*(m-1)/2;break;}else{long long x=a[l],y=a[r],c1=0,c2=0;while(l<r&&a[l]==x)++c1,++l;while(r>=l&&a[r]==y)++c2,--r;ans+=c1*c2;}}cout<<ans<<'\\n';}"
+      },
+      "expected_approach": "Move two pointers inward; when their values sum to K, count duplicate runs on both ends.",
+      "expected_complexity": {
+        "time": "O(N)",
+        "space": "O(1)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.longest-window-limit.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Longest Subarray Within a Limit",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "arrays",
+        "sliding-window"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given an array of non-negative integers and limit K, find the maximum length of a contiguous subarray whose sum is at most K.",
+      "input_format": "First line: N and K. Second line: N non-negative integers.",
+      "output_format": "Print the maximum length.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "0 <= A[i], K <= 10^9"
+      ],
+      "examples": [
+        {
+          "input": "6 7\n2 1 3 2 1 1\n",
+          "output": "4\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "4 0\n0 0 1 0\n",
+          "expected_output": "2\n"
+        },
+        {
+          "input": "3 3\n4 5 6\n",
+          "expected_output": "0\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n;long long k;cin>>n>>k;vector<long long>a(n);for(auto&x:a)cin>>x;int l=0,best=0;long long sum=0;for(int r=0;r<n;++r){sum+=a[r];while(l<=r&&sum>k)sum-=a[l++];best=max(best,r-l+1);}cout<<best<<'\\n';}"
+      },
+      "expected_approach": "Expand a right boundary and shrink the left boundary while the running sum exceeds K.",
+      "expected_complexity": {
+        "time": "O(N)",
+        "space": "O(N)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.first-occurrence-search.v1",
+      "version": 1,
+      "status": "published",
+      "title": "First Occurrence in a Sorted Array",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "arrays",
+        "binary-search"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given a sorted integer array and target X, return the zero-based index of its first occurrence, or -1 if X is absent.",
+      "input_format": "First line: N and X. Second line: N sorted integers.",
+      "output_format": "Print the first index of X or -1.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "-10^9 <= A[i], X <= 10^9"
+      ],
+      "examples": [
+        {
+          "input": "7 4\n1 2 4 4 4 7 9\n",
+          "output": "2\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "3 5\n1 2 3\n",
+          "expected_output": "-1\n"
+        },
+        {
+          "input": "4 2\n2 2 2 2\n",
+          "expected_output": "0\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n;long long x;cin>>n>>x;vector<long long>a(n);for(auto&v:a)cin>>v;auto it=lower_bound(a.begin(),a.end(),x);cout<<(it!=a.end()&&*it==x?int(it-a.begin()):-1)<<'\\n';}"
+      },
+      "expected_approach": "Use lower_bound to find the first position that is not less than X, then check equality.",
+      "expected_complexity": {
+        "time": "O(log N)",
+        "space": "O(1)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.sort-values.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Sort Values in Non-Decreasing Order",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "arrays",
+        "sorting"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given N integers, print them in non-decreasing order. Preserve duplicate values.",
+      "input_format": "First line: N. Second line: N integers.",
+      "output_format": "Print the sorted values on one line separated by spaces.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "-10^9 <= A[i] <= 10^9"
+      ],
+      "examples": [
+        {
+          "input": "5\n4 -1 4 2 0\n",
+          "output": "-1 0 2 4 4\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "1\n8\n",
+          "expected_output": "8\n"
+        },
+        {
+          "input": "4\n3 2 1 0\n",
+          "expected_output": "0 1 2 3\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n;cin>>n;vector<long long>a(n);for(auto&x:a)cin>>x;sort(a.begin(),a.end());for(int i=0;i<n;++i){if(i)cout<<' ';cout<<a[i];}cout<<'\\n';}"
+      },
+      "expected_approach": "Sort the values with a comparison sort.",
+      "expected_complexity": {
+        "time": "O(N log N)",
+        "space": "O(N)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.queue-two-stacks.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Queue Using Two Stacks",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "stack",
+        "queue"
+      ],
+      "duration_minutes": 30,
+      "statement": "Process Q operations on an initially empty queue. Each operation is either `push X` or `pop`. For every pop, print the removed value; if the queue is empty, print `EMPTY`.",
+      "input_format": "First line: Q. Each of the next Q lines contains one operation.",
+      "output_format": "Print one result for every pop operation.",
+      "constraints": [
+        "1 <= Q <= 200000",
+        "-10^9 <= X <= 10^9"
+      ],
+      "examples": [
+        {
+          "input": "6\npush 4\npush 7\npop\npush 9\npop\npop\n",
+          "output": "4\n7\n9\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "2\npop\npush 1\n",
+          "expected_output": "EMPTY\n"
+        },
+        {
+          "input": "4\npush -2\npush 5\npop\npop\n",
+          "expected_output": "-2\n5\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){ios::sync_with_stdio(false);cin.tie(nullptr);int q;cin>>q;stack<long long>in,out;while(q--){string op;cin>>op;if(op==\"push\"){long long x;cin>>x;in.push(x);}else{if(out.empty())while(!in.empty()){out.push(in.top());in.pop();}if(out.empty())cout<<\"EMPTY\\n\";else{cout<<out.top()<<'\\n';out.pop();}}}}"
+      },
+      "expected_approach": "Use one stack for incoming values and transfer to the outgoing stack only when needed; each value moves at most once.",
+      "expected_complexity": {
+        "time": "O(Q) amortized",
+        "space": "O(Q)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.reverse-linked-list.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Reverse a Linked List",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "linked-list"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given the values of a singly linked list in order, reverse the list and print its values.",
+      "input_format": "First line: N. Second line: N integers.",
+      "output_format": "Print the values in reversed order on one line separated by spaces.",
+      "constraints": [
+        "0 <= N <= 200000",
+        "-10^9 <= value <= 10^9"
+      ],
+      "examples": [
+        {
+          "input": "5\n1 2 3 4 5\n",
+          "output": "5 4 3 2 1\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "1\n9\n",
+          "expected_output": "9\n"
+        },
+        {
+          "input": "0\n\n",
+          "expected_output": "\\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n;cin>>n;vector<long long>a(n);for(auto&x:a)cin>>x;reverse(a.begin(),a.end());for(int i=0;i<n;++i){if(i)cout<<' ';cout<<a[i];}cout<<'\\n';}"
+      },
+      "expected_approach": "Reverse the next pointer of each node iteratively; the array representation prints the resulting order.",
+      "expected_complexity": {
+        "time": "O(N)",
+        "space": "O(N) for the input representation"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.tree-diameter.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Diameter of a Tree",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "tree",
+        "graph"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given an undirected tree with N vertices labeled 1 through N, find the maximum number of edges on a path between any two vertices.",
+      "input_format": "First line: N. Each of the next N-1 lines contains an edge u v.",
+      "output_format": "Print the tree diameter in edges.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "The input edges form a tree."
+      ],
+      "examples": [
+        {
+          "input": "5\n1 2\n2 3\n2 4\n4 5\n",
+          "output": "3\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "1\n",
+          "expected_output": "0\n"
+        },
+        {
+          "input": "4\n1 2\n2 3\n3 4\n",
+          "expected_output": "3\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;pair<int,int> farthest(int s,const vector<vector<int>>&g){vector<int>d(g.size(),-1);queue<int>q;q.push(s);d[s]=0;int best=s;while(!q.empty()){int u=q.front();q.pop();if(d[u]>d[best])best=u;for(int v:g[u])if(d[v]<0)d[v]=d[u]+1,q.push(v);}return {best,d[best]};}int main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n;cin>>n;vector<vector<int>>g(n+1);for(int i=1,u,v;i<n;++i){cin>>u>>v;g[u].push_back(v);g[v].push_back(u);}auto a=farthest(1,g);cout<<farthest(a.first,g).second<<'\\n';}"
+      },
+      "expected_approach": "Run breadth-first search from any vertex to find a farthest endpoint, then BFS again from that endpoint.",
+      "expected_complexity": {
+        "time": "O(N)",
+        "space": "O(N)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.unweighted-shortest-path.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Shortest Path in an Unweighted Graph",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "graph"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given an undirected unweighted graph and vertices S and T, find the length in edges of a shortest path from S to T. Print -1 if T is unreachable.",
+      "input_format": "First line: N M S T. Next M lines: edges u v.",
+      "output_format": "Print the shortest path length in edges, or -1.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "0 <= M <= 300000",
+        "1 <= S,T,u,v <= N"
+      ],
+      "examples": [
+        {
+          "input": "5 4 1 5\n1 2\n2 3\n1 4\n4 5\n",
+          "output": "2\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "3 1 1 3\n1 2\n",
+          "expected_output": "-1\n"
+        },
+        {
+          "input": "2 1 1 2\n1 2\n",
+          "expected_output": "1\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;int main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n,m,s,t;cin>>n>>m>>s>>t;vector<vector<int>>g(n+1);while(m--){int u,v;cin>>u>>v;g[u].push_back(v);g[v].push_back(u);}vector<int>d(n+1,-1);queue<int>q;q.push(s);d[s]=0;while(!q.empty()){int u=q.front();q.pop();for(int v:g[u])if(d[v]<0)d[v]=d[u]+1,q.push(v);}cout<<d[t]<<'\\n';}"
+      },
+      "expected_approach": "Use breadth-first search, which visits vertices in increasing order of path length.",
+      "expected_complexity": {
+        "time": "O(N + M)",
+        "space": "O(N + M)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.maximum-nonoverlapping-intervals.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Maximum Non-Overlapping Intervals",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "greedy-algorithms",
+        "sorting"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given N intervals [start, end), choose the largest possible subset of pairwise non-overlapping intervals. An interval ending at time t may be followed by one starting at t.",
+      "input_format": "First line: N. Each of the next N lines contains start and end.",
+      "output_format": "Print the maximum number of intervals that can be selected.",
+      "constraints": [
+        "1 <= N <= 200000",
+        "-10^9 <= start < end <= 10^9"
+      ],
+      "examples": [
+        {
+          "input": "4\n1 3\n2 4\n3 5\n5 7\n",
+          "output": "3\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "3\n1 2\n2 3\n3 4\n",
+          "expected_output": "3\n"
+        },
+        {
+          "input": "3\n1 5\n2 4\n3 6\n",
+          "expected_output": "1\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;int main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n;cin>>n;vector<pair<long long,long long>>a(n);for(auto&x:a)cin>>x.first>>x.second;sort(a.begin(),a.end(),[](auto x,auto y){return x.second<y.second;});long long end=LLONG_MIN;int ans=0;for(auto [s,e]:a)if(s>=end){++ans;end=e;}cout<<ans<<'\\n';}"
+      },
+      "expected_approach": "Sort intervals by finish time and repeatedly take the earliest-finishing compatible interval.",
+      "expected_complexity": {
+        "time": "O(N log N)",
+        "space": "O(N)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "question_id": "dsa.minimum-coin-count.v1",
+      "version": 1,
+      "status": "published",
+      "title": "Minimum Coins for a Target",
+      "type": "dsa",
+      "difficulty": "medium",
+      "topics": [
+        "dynamic-programming"
+      ],
+      "duration_minutes": 30,
+      "statement": "Given coin denominations that may be used any number of times and target X, find the minimum number of coins needed to make exactly X. Print -1 if it is impossible.",
+      "input_format": "First line: N and X. Second line: N positive coin denominations.",
+      "output_format": "Print the minimum number of coins or -1.",
+      "constraints": [
+        "1 <= N <= 100",
+        "0 <= X <= 100000",
+        "1 <= coin[i] <= 100000"
+      ],
+      "examples": [
+        {
+          "input": "3 11\n1 5 7\n",
+          "output": "3\n",
+          "explanation": "See the sample input and output."
+        }
+      ],
+      "supported_languages": [
+        "cpp17",
+        "python3",
+        "java17"
+      ],
+      "execution_limits": {
+        "time_limit_ms": 2000,
+        "memory_limit_mb": 256
+      },
+      "hidden_test_cases": [
+        {
+          "input": "2 3\n2 4\n",
+          "expected_output": "-1\n"
+        },
+        {
+          "input": "1 0\n5\n",
+          "expected_output": "0\n"
+        }
+      ],
+      "reference_solution": {
+        "language": "cpp17",
+        "source_code": "#include <bits/stdc++.h>\nusing namespace std;int main(){ios::sync_with_stdio(false);cin.tie(nullptr);int n,x;cin>>n>>x;vector<int>c(n);for(int&v:c)cin>>v;const int INF=1e9;vector<int>dp(x+1,INF);dp[0]=0;for(int s=1;s<=x;++s)for(int v:c)if(v<=s&&dp[s-v]!=INF)dp[s]=min(dp[s],dp[s-v]+1);cout<<(dp[x]==INF?-1:dp[x])<<'\\n';}"
+      },
+      "expected_approach": "Use bottom-up dynamic programming: dp[s] is the fewest coins needed to form sum s.",
+      "expected_complexity": {
+        "time": "O(NX)",
+        "space": "O(X)"
+      },
+      "source": {
+        "name": "AI-VUE original",
+        "url": null,
+        "license": "internal_original_content"
+      },
+      "created_at": "2026-12-09T00:00:00Z",
+      "updated_at": "2026-12-09T00:00:00Z"
+    }
+  ]
+}

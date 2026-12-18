@@ -1,0 +1,44 @@
+# Python & virtual environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Frontend (ignored per your repo split)
+frontend/
+
+# Archives, local DBs & logs
+app.zip
+*.zip
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Personal resume & generated local output JSONs
+ishanResume_IIITBHOPAL-2.txt
+interview_plan.json
+public_question.json
+resume_analysis.json
+retrieved_questions.json
+role_analysis.json
+selected_question.json
+
+# Uncomment if you don't want local scratch scripts/tests pushed
+# check.py
+# test/
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

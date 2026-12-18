@@ -1,0 +1,127 @@
+from langchain_core.messages import (
+    SystemMessage,
+    HumanMessage
+)
+from app.llm import llm
+from pathlib import Path
+
+
+system_prompt_path = Path("app/prompts/discussion_agent_prompt.txt")
+SYSTEM_PROMPT = system_prompt_path.read_text(encoding="utf-8")
+
+
+def discussion_agent_node(state: dict) -> dict:
+
+    question = state.get("selected_question")
+
+    if not question:
+        raise ValueError("Selected question is missing")
+
+    candidate_message = state.get(
+        "candidate_message", ""
+    ).strip()
+
+    if not candidate_message:
+        raise ValueError("Candidate message is empty")
+
+    intent = state.get("last_intent")
+
+    allowed_intents = {
+        "approach_discussion",
+        "code_discussion",
+        "complexity_question"
+    }
+
+    if intent not in allowed_intents:
+        raise ValueError(
+            f"Unsupported discussion intent: {intent}"
+        )
+
+    # Only candidate-visible question information.
+    question_context = {
+        "title": question.get("title"),
+        "statement": question.get("statement"),
+        "constraints": question.get("constraints", [])
+    }
+
+    current_code = state.get(
+        "current_code", ""
+    )
+
+    language = state.get(
+        "language", "unknown"
+    )
+
+    conversation_history = state.get(
+        "conversation_history", []
+    )
+
+    messages = [
+        SystemMessage(content=SYSTEM_PROMPT),
+
+        HumanMessage(
+            content=f"""
+            DISCUSSION TYPE:
+
+            {intent}
+
+            CODING PROBLEM:
+
+            {question_context}
+
+            PROGRAMMING LANGUAGE:
+
+            {language}
+
+            CANDIDATE'S CURRENT CODE:
+
+            {current_code or "No code available yet."}
+
+            RECENT CONVERSATION:
+
+            {conversation_history[-8:]}
+
+            CANDIDATE'S LATEST MESSAGE:
+
+            {candidate_message}
+
+            Respond as a technical interviewer.
+            """
+        )
+    ]
+
+    response = llm.invoke(messages)
+
+    answer = response.content.strip()
+
+    if not answer:
+        raise ValueError(
+            "Discussion Agent generated an empty response"
+        )
+
+    # Update conversation history.
+    updated_history = list(conversation_history)
+
+    updated_history.append({
+        "role": "candidate",
+        "type": "candidate_message",
+        "content": candidate_message
+    })
+
+    updated_history.append({
+        "role": "assistant",
+        "type": "discussion",
+        "intent": intent,
+        "content": answer
+    })
+
+    print(
+        f"\nDiscussion Agent handled: {intent}",
+        flush=True
+    )
+
+    return {
+        "assistant_response": answer,
+        "conversation_history": updated_history,
+        "interaction_status": "response_ready"
+    }
