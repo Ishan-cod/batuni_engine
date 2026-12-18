@@ -3,12 +3,13 @@ from langchain_core.messages import (
     SystemMessage,
     HumanMessage
 )
-from app.llm import llm
+# from app.llm import llm
 from app.preparation.schemas import InterviewPlan
 from pathlib import Path
+from app.preparation.llm import preparation_llm
 
 
-planner_llm = llm.with_structured_output(
+planner_llm = preparation_llm.with_structured_output(
     InterviewPlan,
     method="json_schema"
 )

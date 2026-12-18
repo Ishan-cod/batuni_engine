@@ -1,11 +1,12 @@
 from langchain_core.messages import SystemMessage, HumanMessage
 
-from app.llm import llm
+# from app.llm import llm
 from app.preparation.schemas import ResumeAnalysis
 from pathlib import Path
+from app.preparation.llm import preparation_llm
 
 # LLM DEFINE
-resume_llm = llm.with_structured_output(
+resume_llm = preparation_llm.with_structured_output(
     ResumeAnalysis,
     method="json_schema"
 )
