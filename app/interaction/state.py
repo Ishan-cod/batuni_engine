@@ -48,6 +48,8 @@ class CandidateInteractionState(
 
     # Agent response
     assistant_response: str
+    llm_fallback_used: bool
+    llm_fallback_used: bool
 
     # newly added state
     execution_analysis: dict[str, Any]

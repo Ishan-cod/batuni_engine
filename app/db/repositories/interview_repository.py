@@ -26,6 +26,7 @@ class InterviewRepository:
         "hints_used",
         "final_evaluation_status",
         "completed_at",
+        "final_evaluation",
     }
 
     def __init__(self, session_factory):
@@ -60,6 +61,7 @@ class InterviewRepository:
 
             return {
                 "id": str(interview.id),
+                "user_id": str(interview.user_id) if interview.user_id else None,
                 "preparation_run_id": str(interview.preparation_run_id),
                 "status": interview.status,
                 "current_question_number": interview.current_question_number,
@@ -76,6 +78,7 @@ class InterviewRepository:
                 "created_at": interview.created_at,
                 "updated_at": interview.updated_at,
                 "completed_at": interview.completed_at,
+                "final_evaluation": interview.final_evaluation,
                 "questions": [
                     {
                         "id": str(question.id),
@@ -88,6 +91,43 @@ class InterviewRepository:
                     for question in interview.questions
                 ],
             }
+
+    def list_for_user(self, user_id: UUID | str, limit: int = 100) -> list[dict[str, Any]]:
+        """List a user's interviews, newest first, including saved results."""
+        from app.db.models.preparation import PreparationRun
+
+        user_uuid = UUID(str(user_id))
+        with self._session_factory() as session:
+            statement = (
+                select(Interview)
+                .options(selectinload(Interview.preparation_run))
+                .where(Interview.user_id == user_uuid)
+                .order_by(Interview.created_at.desc())
+                .limit(max(1, min(limit, 200)))
+            )
+            interviews = session.scalars(statement).all()
+            results: list[dict[str, Any]] = []
+            for interview in interviews:
+                evaluation = interview.final_evaluation or {}
+                results.append({
+                    "session_id": str(interview.id),
+                    "status": interview.status,
+                    "final_evaluation_status": interview.final_evaluation_status,
+                    "target_role": (
+                        interview.preparation_run.target_role
+                        if interview.preparation_run else None
+                    ),
+                    "company_name": (
+                        interview.preparation_run.company_name
+                        if interview.preparation_run else None
+                    ),
+                    "created_at": interview.created_at,
+                    "completed_at": interview.completed_at,
+                    "overall_summary": evaluation.get("overall_summary"),
+                    "overall_recommendation": evaluation.get("overall_recommendation"),
+                    "final_evaluation": evaluation if evaluation else None,
+                })
+            return results
 
     def update_interview_progress(
         self,

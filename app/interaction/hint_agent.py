@@ -3,6 +3,7 @@ from langchain_core.messages import (
     HumanMessage
 )
 from app.llm import llm
+from app.llm_resilience import invoke_text_or_fallback
 from pathlib import Path
 
 
@@ -90,13 +91,18 @@ def hint_agent_node(state: dict) -> dict:
         )
     ]
 
-    # Generate hint
-    response = llm.invoke(messages)
-
-    hint = response.content.strip()
-
-    if not hint:
-        raise ValueError("Hint Agent generated an empty response")
+    # Model failure must not interrupt the interview. Keep the hint level
+    # unchanged when the model could not actually produce a hint.
+    hint = invoke_text_or_fallback(
+        llm,
+        messages,
+        node_name="Hint Agent",
+        fallback=(
+            "I couldn't generate a tailored hint just now. Try explaining "
+            "what you have considered so far, and we can continue from there."
+        ),
+    )
+    generated = not hint.startswith("I couldn't generate a tailored hint")
 
     # Update interview conversation
     updated_history = list(conversation_history)
@@ -122,11 +128,12 @@ def hint_agent_node(state: dict) -> dict:
     return {
         "assistant_response": hint,
 
-        "hint_level": next_level,
+        "hint_level": next_level if generated else current_level,
 
-        "hints_used": state.get("hints_used", 0) + 1,
+        "hints_used": state.get("hints_used", 0) + (1 if generated else 0),
 
         "conversation_history": updated_history,
 
-        "interaction_status": "response_ready"
+        "interaction_status": "response_ready",
+        "llm_fallback_used": not generated,
     }

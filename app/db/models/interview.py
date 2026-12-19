@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.db.base import Base
 
@@ -55,6 +56,14 @@ class Interview(Base):
         Uuid(as_uuid=True),
         ForeignKey("preparation_runs.id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
+    )
+    # Nullable only to preserve interviews created before account ownership.
+    # All newly created interviews receive the authenticated user's ID.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     status: Mapped[str] = mapped_column(
@@ -107,6 +116,11 @@ class Interview(Base):
         server_default=text("'not_started'"),
     )
 
+
+    final_evaluation: Mapped[dict | None] = mapped_column(
+        JSONB,
+        nullable=True,
+    )
 
 
     created_at: Mapped[datetime] = mapped_column(

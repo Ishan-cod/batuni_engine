@@ -7,11 +7,14 @@ from langchain_core.messages import (
 from app.preparation.schemas import InterviewPlan
 from pathlib import Path
 from app.preparation.llm import preparation_llm
+from app.llm_resilience import invoke_structured_or_none, make_structured_runnable
 
 
-planner_llm = preparation_llm.with_structured_output(
+planner_llm = make_structured_runnable(
+    preparation_llm,
     InterviewPlan,
-    method="json_schema"
+    node_name="Interview Planner",
+    method="json_schema",
 )
 
 system_prompt_path = (
@@ -122,14 +125,50 @@ def interview_planner_node(state: dict) -> dict:
         )
     ]
 
-    result = planner_llm.invoke(messages)
-    plan = result.model_dump()
-
-    plan = normalize_interview_plan(
-        plan,
-        resume_analysis
+    result = invoke_structured_or_none(
+        planner_llm,
+        messages,
+        node_name="Interview Planner",
     )
 
+    if result is None or not hasattr(result, "model_dump"):
+        # Deterministic baseline: do not claim this plan is personalized.
+        # Question selection remains functional using the existing question bank.
+        plan = {
+            "primary_coding_topic": "Arrays and Hash Maps",
+            "secondary_coding_topics": ["Two Pointers", "Binary Search"],
+            "coding_difficulty": "medium",
+            "coding_time_minutes": 30,
+            "assessment_targets": [
+                {
+                    "skill": "Data Structures and Algorithms",
+                    "priority": "medium",
+                    "assessment_method": "coding",
+                    "reason": "Generic baseline interview plan; personalization was unavailable.",
+                }
+            ],
+            "resume_projects_to_discuss": [],
+            "follow_up_areas": [],
+            "evaluation_dimensions": [
+                "Code correctness",
+                "Algorithmic problem solving",
+                "Complexity analysis",
+                "Edge-case handling",
+                "Technical communication",
+            ],
+            "planning_rationale": (
+                "A generic DSA baseline was selected because the language "
+                "model could not generate a personalized interview plan."
+            ),
+        }
+        fallback_used = True
+    else:
+        plan = result.model_dump()
+        fallback_used = False
+
+    plan = normalize_interview_plan(plan, resume_analysis)
+
     return {
-        "interview_plan": plan
+        "interview_plan": plan,
+        "interview_plan_fallback_used": fallback_used,
     }

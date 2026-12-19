@@ -107,3 +107,58 @@ For overall evaluation, provide:
 Do not invent evidence or exaggerate confidence.
 
 You are evaluating interview performance, not predicting a candidate's future potential.
+
+EXACT STRUCTURED OUTPUT CONTRACT:
+
+Return exactly the fields defined by the supplied FinalEvaluation schema.
+The top-level fields are:
+- overall_summary
+- overall_recommendation
+- confidence
+- question_assessments
+- dimension_assessments
+- strengths
+- improvement_areas
+
+Each question_assessments item must contain exactly:
+- question_id
+- assessment
+- evidence
+
+Each dimension_assessments item must contain exactly:
+- dimension
+- score (an integer from 1 to 5, or null)
+- evidence_level
+- evidence
+- rationale
+
+
+
+DIMENSION ASSESSMENT OUTPUT REQUIREMENTS:
+
+Every dimension_assessments item MUST contain all five fields:
+
+- dimension
+- score
+- evidence_level
+- evidence
+- rationale
+
+The rationale field is mandatory, including when evidence_level
+is not_assessed.
+
+When a dimension is not assessed:
+- score must be null.
+- evidence_level must be "not_assessed".
+- evidence must be an empty array if no evidence exists.
+- rationale must explain why it was not assessed.
+
+Never omit required fields.
+Never append additional JSON objects.
+Return exactly one JSON object.
+
+Do not substitute names such as "evaluations" or "dimensions" for the exact
+field names above. Do not append extra objects or text after the final object.
+For evidence_level "not_assessed", score must be null and evidence must explain
+why evidence was insufficient. For all other evidence levels, score must be an
+integer from 1 to 5.

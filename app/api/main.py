@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, status, Depends
 
 from app.api.schemas import (
     CreateInterviewRequest,
@@ -15,10 +15,6 @@ from app.api.schemas import (
     InterviewEventResponse,
     PublicQuestionResponse,
     SubmissionResultResponse,
-)
-
-from app.question_bank.question_repository import (
-    JsonQuestionRepository
 )
 
 from app.interaction.judge0_client import (
@@ -44,6 +40,27 @@ from livekit.api import (
     RoomConfiguration,
     VideoGrants,
 )
+
+from app.api.schemas import (
+    CreateInterviewRequest,
+    CreateInterviewResponse,
+    InterviewEvent,
+    InterviewEventResponse,
+    InterviewResultResponse,
+    PublicQuestionResponse,
+    SubmissionResultResponse,
+)
+
+from app.api.schemas import GoogleLoginRequest
+from app.auth import (
+    create_access_token,
+    get_current_user,
+    verify_google_credential,
+)
+from app.db.database import SessionLocal
+from app.db.models.user import User
+from app.db.repositories.user_repository import UserRepository
+from app.db.repositories.question_repository import DatabaseQuestionRepository
 
 
 # ==========================================
@@ -89,9 +106,8 @@ def build_dependencies():
             "No Judge0 language IDs configured"
         )
 
-    repository = JsonQuestionRepository(
-        PROJECT_ROOT / "app/question_bank/questions.seed.json"
-    )
+    # Question Factory reads the versioned question bank from PostgreSQL.
+    repository = DatabaseQuestionRepository(SessionLocal)
 
     judge0_client = Judge0Client(
         base_url=judge0_url,
@@ -173,6 +189,66 @@ def get_session_manager(request: Request):
     return manager
 
 
+def require_owned_interview(manager, session_id: str, current_user: User) -> dict:
+    """Return an interview only when it belongs to the authenticated user."""
+    try:
+        interview = manager.interview_repository.get_interview_restore_data(session_id)
+    except (ValueError, TypeError):
+        interview = None
+
+    if interview is None or interview.get("user_id") != str(current_user.id):
+        raise HTTPException(status_code=404, detail="Interview not found")
+    return interview
+
+
+# ==========================================
+# GOOGLE AUTHENTICATION
+# ==========================================
+
+@app.post("/api/auth/google")
+def google_login(payload: GoogleLoginRequest):
+    try:
+        claims = verify_google_credential(payload.credential)
+        user = UserRepository(SessionLocal).get_or_create_google_user(claims)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Invalid Google credential") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception:
+        logger.exception("Google sign-in failed")
+        raise HTTPException(status_code=502, detail="Could not verify Google sign-in")
+
+    return {
+        "access_token": create_access_token(user.id),
+        "token_type": "bearer",
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "name": user.name,
+            "picture": user.picture,
+        },
+    }
+
+
+@app.get("/api/auth/me")
+def get_my_profile(current_user: User = Depends(get_current_user)):
+    return {
+        "id": str(current_user.id),
+        "email": current_user.email,
+        "name": current_user.name,
+        "picture": current_user.picture,
+    }
+
+
+@app.get("/api/users/me/interviews")
+def list_my_interviews(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    manager = get_session_manager(request)
+    return {"interviews": manager.interview_repository.list_for_user(current_user.id)}
+
+
 # ==========================================
 # LIVEKIT VOICE SESSION
 # ==========================================
@@ -184,6 +260,7 @@ LIVEKIT_AGENT_NAME = "aivue-voice"
 def create_voice_session_token(
     session_id: str,
     request: Request,
+    current_user: User = Depends(get_current_user),
 ):
     manager = get_session_manager(request)
 
@@ -196,16 +273,8 @@ def create_voice_session_token(
             detail="Invalid interview ID",
         )
 
-    # Only allow voice sessions for existing, unfinished interviews.
-    interview = manager.interview_repository.get_interview_restore_data(
-        str(interview_uuid)
-    )
-
-    if interview is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Interview not found",
-        )
+    # Only the interview owner may create its LiveKit voice token.
+    interview = require_owned_interview(manager, str(interview_uuid), current_user)
 
     if interview["status"] not in {"ready", "active"}:
         raise HTTPException(
@@ -248,8 +317,7 @@ def create_voice_session_token(
         room_join=True,
         room=room_name,
 
-        # TTS-only milestone: candidate cannot publish microphone audio yet.
-        can_publish=False,
+        can_publish=True,
         can_subscribe=True,
         can_publish_data=True,
     )
@@ -375,6 +443,7 @@ def health():
 def create_interview(
     payload: CreateInterviewRequest,
     request: Request,
+    current_user: User = Depends(get_current_user),
 ):
 
     manager = get_session_manager(request)
@@ -382,7 +451,8 @@ def create_interview(
     try:
 
         result = manager.start_interview(
-            payload.model_dump(exclude_none=True)
+            payload.model_dump(exclude_none=True),
+            user_id=str(current_user.id),
         )
 
         return CreateInterviewResponse.model_validate(
@@ -414,26 +484,13 @@ def create_interview(
 def get_interview_messages(
     session_id: str,
     request: Request,
+    current_user: User = Depends(get_current_user),
 ):
     """Return the candidate-visible transcript for an interview."""
 
     manager = get_session_manager(request)
 
-    try:
-        interview = manager.interview_repository.get_interview_restore_data(
-            session_id
-        )
-    except (ValueError, TypeError):
-        raise HTTPException(
-            status_code=404,
-            detail="Interview not found",
-        )
-
-    if interview is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Interview not found",
-        )
+    require_owned_interview(manager, session_id, current_user)
 
     history = manager.interaction_repository.get_conversation_history(
         session_id
@@ -468,6 +525,43 @@ def get_interview_messages(
     }
 
 
+@app.get(
+    "/api/interviews/{session_id}/result",
+    response_model=InterviewResultResponse,
+)
+def get_interview_result(
+    session_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    manager = get_session_manager(request)
+
+    interview = require_owned_interview(manager, session_id, current_user)
+
+    final_evaluation = interview.get("final_evaluation")
+
+    if (
+        interview.get("status") != "completed"
+        or interview.get("final_evaluation_status") != "completed"
+        or not isinstance(final_evaluation, dict)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Interview evaluation is not ready yet.",
+        )
+
+    return InterviewResultResponse.model_validate({
+        "session_id": interview["id"],
+        "status": interview["status"],
+        "final_evaluation_status": interview["final_evaluation_status"],
+        "end_reason": interview.get("end_reason"),
+        "created_at": interview.get("created_at"),
+        "completed_at": interview.get("completed_at"),
+        "final_evaluation": final_evaluation,
+    })
+
+
+
 # ==========================================
 # PROCESS INTERVIEW EVENT
 # ==========================================
@@ -486,9 +580,11 @@ def stream_interview_event(
     session_id: str,
     payload: InterviewEvent,
     request: Request,
+    current_user: User = Depends(get_current_user),
 ):
 
     manager = get_session_manager(request)
+    require_owned_interview(manager, session_id, current_user)
 
     event = payload.model_dump(exclude_none=True)
 
@@ -579,9 +675,11 @@ def process_interview_event(
     session_id: str,
     payload: InterviewEvent,
     request: Request,
+    current_user: User = Depends(get_current_user),
 ):
 
     manager = get_session_manager(request)
+    require_owned_interview(manager, session_id, current_user)
 
     event = payload.model_dump(
         exclude_none=True
@@ -637,26 +735,13 @@ def process_interview_event(
 def get_interview_messages(
     session_id: str,
     request: Request,
+    current_user: User = Depends(get_current_user),
 ):
     """Return the candidate-visible interview transcript."""
 
     manager = get_session_manager(request)
 
-    try:
-        interview = manager.interview_repository.get_interview_restore_data(
-            session_id
-        )
-    except (ValueError, TypeError):
-        raise HTTPException(
-            status_code=404,
-            detail="Interview not found",
-        )
-
-    if interview is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Interview not found",
-        )
+    require_owned_interview(manager, session_id, current_user)
 
     history = manager.interaction_repository.get_conversation_history(
         session_id

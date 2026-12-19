@@ -12,3 +12,7 @@ class PreparationState(TypedDict, total=False):
     role_analysis: dict
 
     interview_plan: dict
+
+    resume_analysis_fallback_used: bool
+    role_analysis_fallback_used: bool
+    interview_plan_fallback_used: bool

@@ -1,12 +1,15 @@
 
 import json
+import logging
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.llm import llm
+
+logger = logging.getLogger(__name__)
 
 
 # -----------------------------------
@@ -15,12 +18,17 @@ from app.llm import llm
 
 class DimensionAssessment(BaseModel):
 
+    model_config = ConfigDict(extra="forbid")
+
     dimension: str
 
+    # Required property whose value may be null. Groq strict JSON Schema
+    # requires every property to be present, including nullable fields.
     score: int | None = Field(
-        default=None,
+        ...,
         ge=1,
-        le=5
+        le=5,
+        description="Integer from 1 to 5, or null when not assessed.",
     )
 
     evidence_level: Literal[
@@ -30,25 +38,25 @@ class DimensionAssessment(BaseModel):
         "not_assessed"
     ]
 
-    evidence: list[str] = Field(
-        default_factory=list
-    )
+    evidence: list[str]
 
     rationale: str
 
 
 class QuestionAssessment(BaseModel):
 
+    model_config = ConfigDict(extra="forbid")
+
     question_id: str
 
     assessment: str
 
-    evidence: list[str] = Field(
-        default_factory=list
-    )
+    evidence: list[str]
 
 
 class FinalEvaluation(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
 
     overall_summary: str
 
@@ -219,7 +227,123 @@ def build_question_context(
 
     return question_contexts
 
+# -----------------------------------
+# FAIL-SOFT FALLBACK
+# -----------------------------------
 
+def build_fallback_evaluation(
+    question_contexts: list[dict],
+    plan_context: dict,
+) -> FinalEvaluation:
+
+    question_assessments = []
+
+    # Build factual question summaries from recorded submissions.
+    for question in question_contexts:
+        attempts = question.get("submission_attempts", [])
+        evidence = []
+
+        if not attempts:
+            assessment = (
+                "Automated evaluation was unavailable. "
+                "No code submission was recorded for this question. "
+                "Performance was not assessed."
+            )
+            evidence.append("No code submissions were recorded.")
+
+        else:
+            outcomes = []
+
+            for attempt in attempts:
+                outcome = str(attempt.get("outcome") or "unknown")
+                passed = attempt.get("tests_passed")
+                total = attempt.get("tests_total")
+
+                if isinstance(passed, int) and isinstance(total, int):
+                    outcomes.append(
+                        f"{outcome}: {passed}/{total} tests passed"
+                    )
+                    evidence.append(
+                        f"Recorded execution result: {outcome}; "
+                        f"{passed} of {total} tests passed."
+                    )
+                else:
+                    outcomes.append(outcome)
+                    evidence.append(
+                        f"Recorded execution result: {outcome}."
+                    )
+
+            assessment = (
+                "Automated narrative evaluation was unavailable. "
+                "This is a factual summary of recorded execution results "
+                "only; reasoning and communication were not assessed: "
+                + "; ".join(outcomes)
+            )
+
+        question_assessments.append(
+            QuestionAssessment(
+                question_id=question["question_id"],
+                assessment=assessment,
+                evidence=evidence,
+            )
+        )
+
+    # Get evaluation dimensions from the interview plan.
+    requested_dimensions = plan_context.get("evaluation_dimensions")
+
+    if not isinstance(requested_dimensions, list) or not requested_dimensions:
+        requested_dimensions = [
+            "Code Correctness",
+            "Edge Case Handling",
+            "Algorithmic Problem Solving",
+            "Complexity Analysis",
+            "Technical Communication",
+        ]
+
+    dimension_assessments = []
+    seen_dimensions = set()
+
+    for item in requested_dimensions:
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("dimension")
+        else:
+            name = str(item)
+
+        name = (name or "").strip()
+
+        if not name or name.casefold() in seen_dimensions:
+            continue
+
+        seen_dimensions.add(name.casefold())
+
+        dimension_assessments.append(
+            DimensionAssessment(
+                dimension=name,
+                score=None,
+                evidence_level="not_assessed",
+                evidence=[],
+                rationale=(
+                    "The automated evaluator was unavailable. "
+                    "No numerical score or qualitative judgment "
+                    "has been inferred."
+                ),
+            )
+        )
+
+    return FinalEvaluation(
+        overall_summary=(
+            "The interview was completed, but automated narrative "
+            "evaluation was unavailable. Recorded question and "
+            "execution results are preserved. Qualitative dimensions "
+            "remain unassessed."
+        ),
+        overall_recommendation="insufficient_evidence",
+        confidence="low",
+        question_assessments=question_assessments,
+        dimension_assessments=dimension_assessments,
+        strengths=[],
+        improvement_areas=[],
+    )
 # -----------------------------------
 # FINAL EVALUATOR
 # -----------------------------------
@@ -329,9 +453,24 @@ def final_evaluator_node(state: dict) -> dict:
     # STRUCTURED LLM
     # -----------------------------------
 
-    evaluator = llm.with_structured_output(
-        FinalEvaluation,
-        method="json_schema"
+    # Use Groq's strict JSON Schema response format directly.
+    # The Pydantic schema below is strict-compatible: all properties are
+    # required, nullable values use unions with null, and objects forbid extras.
+    evaluator_schema = FinalEvaluation.model_json_schema()
+
+    evaluator = llm.bind(
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "final_evaluation",
+                "strict": True,
+                "schema": evaluator_schema,
+            },
+        },
+        # A complete interview report can exceed 1,024 output tokens.
+        # Override only for this evaluator rather than changing every agent.
+        max_tokens=4096,
+        temperature=0.2,
     )
 
     messages = [
@@ -355,67 +494,65 @@ def final_evaluator_node(state: dict) -> dict:
         )
     ]
 
-    evaluation = evaluator.invoke(messages)
-
     # -----------------------------------
-    # VALIDATE DIMENSION SCORES
+    # FAIL-SOFT EVALUATION
     # -----------------------------------
 
-    # -----------------------------------
-    # NORMALIZE AND VALIDATE DIMENSION SCORES
-    # -----------------------------------
+    evaluation_fallback_used = False
 
-    for assessment in evaluation.dimension_assessments:
+    try:
+        response = evaluator.invoke(messages)
+        raw_evaluation = response.content
 
-        # An unassessed dimension must never receive a score.
-        if assessment.evidence_level == "not_assessed":
+        if not isinstance(raw_evaluation, str) or not raw_evaluation.strip():
+            raise ValueError("Final evaluator returned an empty or non-text response")
 
-            assessment.score = None
-            continue
+        evaluation = FinalEvaluation.model_validate_json(raw_evaluation)
 
-        # Never invent a score when the LLM omitted one.
-        if assessment.score is None:
+        # Validate business-level invariants inside the protected block too.
+        # An incomplete or duplicated report should use the safe fallback.
+        expected_question_ids = {
+            question["question_id"] for question in question_contexts
+        }
+        assessed_question_ids = [
+            item.question_id for item in evaluation.question_assessments
+        ]
 
-            print(
-                f"Warning: Missing score for {assessment.dimension}. "
-                "Marking it as not assessed.",
-                flush=True
-            )
+        if len(assessed_question_ids) != len(set(assessed_question_ids)):
+            raise ValueError("Final evaluation contains duplicate question assessments")
 
-            assessment.evidence_level = "not_assessed"
-
-            assessment.rationale += (
-                " No numerical score was provided, so this dimension "
-                "has been conservatively marked as not assessed."
-            )
-
-        elif not 1 <= assessment.score <= 5:
-
+        if set(assessed_question_ids) != expected_question_ids:
             raise ValueError(
-                f"Invalid score for {assessment.dimension}"
+                "Final evaluation must assess every asked question exactly once"
             )
-    # -----------------------------------
-    # VALIDATE QUESTION COVERAGE
-    # -----------------------------------
 
-    expected_question_ids = {
-        question["question_id"]
-        for question in question_contexts
-    }
+        # Normalize missing scores conservatively.
+        for assessment in evaluation.dimension_assessments:
+            if assessment.evidence_level == "not_assessed":
+                assessment.score = None
+                continue
 
-    assessed_question_ids = [
-        question.question_id
-        for question in evaluation.question_assessments
-    ]
+            if assessment.score is None:
+                logger.warning(
+                    "Missing score for %s; marking it as not assessed",
+                    assessment.dimension,
+                )
+                assessment.evidence_level = "not_assessed"
+                assessment.rationale += (
+                    " No numerical score was provided, so this dimension "
+                    "has been conservatively marked as not assessed."
+                )
 
-    if len(assessed_question_ids) != len(set(assessed_question_ids)):
-        raise ValueError(
-            "Final evaluation contains duplicate question assessments"
+    except Exception as exc:
+        evaluation_fallback_used = True
+        logger.exception(
+            "Final evaluation failed; using evidence-only fallback. "
+            "Error type: %s",
+            type(exc).__name__,
         )
-
-    if set(assessed_question_ids) != expected_question_ids:
-        raise ValueError(
-            "Final evaluation must assess every asked question exactly once"
+        evaluation = build_fallback_evaluation(
+            question_contexts=question_contexts,
+            plan_context=plan_context,
         )
 
     # -----------------------------------
@@ -424,8 +561,7 @@ def final_evaluator_node(state: dict) -> dict:
 
     final_evaluation = evaluation.model_dump()
 
-    # Add authoritative metadata from our own records.
-    # Do not rely on the LLM to invent submission counts.
+    # Enrich LLM assessments with authoritative metadata from our records.
     assessment_map = {
         item["question_id"]: item
         for item in final_evaluation["question_assessments"]
@@ -434,39 +570,32 @@ def final_evaluator_node(state: dict) -> dict:
     enriched_question_assessments = []
 
     for question in question_contexts:
-
         question_id = question["question_id"]
-
         assessment = assessment_map[question_id]
 
         enriched_question_assessments.append({
-
             "question_id": question_id,
-
-            "question_number": question["question_number"],
-
-            "title": question["title"],
-
-            "difficulty": question["difficulty"],
-
-            "topics": question["topics"],
-
-            "submission_count": question["submission_count"],
-
-            "submission_attempts": question["submission_attempts"],
-
+            "question_number": question.get("question_number"),
+            "title": question.get("title"),
+            "difficulty": question.get("difficulty"),
+            "topics": question.get("topics", []),
+            "submission_count": question.get("submission_count", 0),
+            "submission_attempts": question.get("submission_attempts", []),
             "assessment": assessment["assessment"],
-
             "evidence": assessment["evidence"],
         })
 
-    final_evaluation["question_assessments"] = (
-        enriched_question_assessments
+    final_evaluation["question_assessments"] = enriched_question_assessments
+
+    # Expose the fallback status in the report for debugging and UI messaging.
+    final_evaluation["evaluation_mode"] = (
+        "fallback" if evaluation_fallback_used else "llm"
     )
 
-    print(
-        "\nFinal Evaluation Agent completed.",
-        flush=True
+    logger.info(
+        "Final evaluation completed | mode=%s | questions=%d",
+        final_evaluation["evaluation_mode"],
+        len(question_contexts),
     )
 
     return {

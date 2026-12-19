@@ -17,6 +17,10 @@ class InterviewState(TypedDict, total=False):
     role_analysis: dict[str, Any]
     interview_plan: dict[str, Any]
 
+    resume_analysis_fallback_used: bool
+    role_analysis_fallback_used: bool
+    interview_plan_fallback_used: bool
+
     # Question Factory outputs
     retrieved_questions: list[dict[str, Any]]
     retrieval_metadata: dict[str, Any]

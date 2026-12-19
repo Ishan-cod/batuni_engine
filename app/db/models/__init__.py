@@ -1,5 +1,7 @@
 """Import all ORM models here so Alembic can discover their metadata."""
 
+from app.db.models.user import User
+from app.db.models.question import QuestionBankItem
 from app.db.models.interview import Interview, InterviewQuestion
 from app.db.models.interview_plan import (
     AssessmentTarget,
@@ -27,6 +29,8 @@ from app.db.models.submission import (
 )
 
 __all__ = [
+    "User",
+    "QuestionBankItem",
     "PreparationRun",
     "ResumeAnalysis",
     "ResumeSkill",

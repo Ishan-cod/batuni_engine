@@ -3,6 +3,7 @@ from langchain_core.messages import (
     HumanMessage
 )
 from app.llm import llm
+from app.llm_resilience import invoke_text_or_fallback
 from pathlib import Path
 
 
@@ -90,14 +91,17 @@ def discussion_agent_node(state: dict) -> dict:
         )
     ]
 
-    response = llm.invoke(messages)
-
-    answer = response.content.strip()
-
-    if not answer:
-        raise ValueError(
-            "Discussion Agent generated an empty response"
-        )
+    answer = invoke_text_or_fallback(
+        llm,
+        messages,
+        node_name="Discussion Agent",
+        fallback=(
+            "I couldn't generate a discussion response just now, but your "
+            "message has been recorded. Please continue by describing your "
+            "approach or the part you want to examine."
+        ),
+    )
+    generated = not answer.startswith("I couldn't generate a discussion response")
 
     # Update conversation history.
     updated_history = list(conversation_history)
@@ -123,5 +127,6 @@ def discussion_agent_node(state: dict) -> dict:
     return {
         "assistant_response": answer,
         "conversation_history": updated_history,
-        "interaction_status": "response_ready"
+        "interaction_status": "response_ready",
+        "llm_fallback_used": not generated,
     }

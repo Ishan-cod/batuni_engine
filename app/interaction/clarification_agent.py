@@ -8,6 +8,7 @@ from langchain_core.messages import (
 from pathlib import Path
 
 from app.llm import llm
+from app.llm_resilience import invoke_text_or_fallback
 
 system_prompt_path = Path("app/prompts/question_clarification_prompt.txt")
 SYSTEM_PROMPT = system_prompt_path.read_text(encoding="utf-8")
@@ -82,14 +83,17 @@ def clarification_agent_node(state: dict) -> dict:
         )
     ]
 
-    response = llm.invoke(messages)
-
-    answer = response.content.strip()
-
-    if not answer:
-        raise ValueError(
-            "Clarification Agent generated an empty response"
-        )
+    answer = invoke_text_or_fallback(
+        llm,
+        messages,
+        node_name="Clarification Agent",
+        fallback=(
+            "I couldn't generate a clarification right now. The problem "
+            "statement remains available in the problem panel; tell me which "
+            "specific part is unclear and we can continue."
+        ),
+    )
+    generated = not answer.startswith("I couldn't generate a clarification")
 
     # Maintain interview conversation.
     updated_history = list(conversation_history)
@@ -114,5 +118,6 @@ def clarification_agent_node(state: dict) -> dict:
     return {
         "assistant_response": answer,
         "conversation_history": updated_history,
-        "interaction_status": "response_ready"
+        "interaction_status": "response_ready",
+        "llm_fallback_used": not generated,
     }

@@ -19,6 +19,7 @@ from app.db.repositories.interaction_repository import (
 )
 from app.db.repositories.preparation_repository import PreparationRepository
 from app.db.repositories.interview_repository import InterviewRepository
+from fastapi.encoders import jsonable_encoder
 
 class InterviewBusyError(RuntimeError):
     pass
@@ -93,15 +94,18 @@ class InterviewSessionManager:
         session_id: str,
         preparation_run_id: str,
         selected_question: dict,
+        user_id: str,
     ) -> None:
 
         interview_id = UUID(session_id)
         preparation_id = UUID(str(preparation_run_id))
+        owner_id = UUID(str(user_id))
 
         with SessionLocal() as db:
             interview = Interview(
                 id=interview_id,
                 preparation_run_id=preparation_id,
+                user_id=owner_id,
                 status="ready",
                 current_question_number=1,
                 max_questions=self.max_questions,
@@ -274,6 +278,24 @@ class InterviewSessionManager:
         )
 
         interview_completed = bool(graph_state.get("interview_completed"))
+
+        final_evaluation = (
+            graph_state.get("final_evaluation")
+            or result.get("final_evaluation")
+        )
+
+        if interview_completed:
+            if not isinstance(final_evaluation, dict):
+                raise RuntimeError(
+                    "Interview completed without a final evaluation report."
+                )
+
+            final_evaluation = jsonable_encoder(final_evaluation)
+
+
+
+
+
         progress_updates = {
             "status": "completed" if interview_completed else "active",
             "current_question_number": int(
@@ -295,6 +317,12 @@ class InterviewSessionManager:
             ),
             "completed_at": datetime.now(timezone.utc) if interview_completed else None,
         }
+
+        if interview_completed:
+            progress_updates["final_evaluation"] = final_evaluation
+
+
+
         self.interview_repository.update_interview_progress(
             session_id,
             **progress_updates,
@@ -586,6 +614,7 @@ class InterviewSessionManager:
     def start_interview(
         self,
         preparation_input: dict,
+        user_id: str,
     ) -> dict:
 
         if not preparation_input.get("resume_text"):
@@ -628,6 +657,7 @@ class InterviewSessionManager:
             session_id=session_id,
             preparation_run_id=preparation_run_id,
             selected_question=selected_question,
+            user_id=user_id,
         )
 
         initial_state = {

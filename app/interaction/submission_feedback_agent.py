@@ -4,6 +4,7 @@ from pathlib import Path
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.llm import llm
+from app.llm_resilience import invoke_text_or_fallback
 
 
 system_prompt_path = Path(
@@ -111,14 +112,20 @@ def submission_feedback_agent_node(state: dict) -> dict:
         )
     ]
 
-    response = llm.invoke(messages)
-
-    answer = response.content.strip()
-
-    if not answer:
-        raise ValueError(
-            "Submission Feedback Agent generated an empty response"
-        )
+    # Judge0's result is authoritative. If the LLM is unavailable, use its
+    # deterministic public feedback rather than failing the submission flow.
+    answer = invoke_text_or_fallback(
+        llm,
+        messages,
+        node_name="Submission Feedback Agent",
+        fallback=(
+            result.get("feedback")
+            or f"Your submission result is {outcome.replace('_', ' ')}. "
+               "The execution result has been recorded; you may review your "
+               "code and submit another attempt."
+        ),
+    )
+    generated = answer != (result.get("feedback") or "")
 
     # -----------------------------------
     # UPDATE CONVERSATION HISTORY
@@ -148,5 +155,6 @@ def submission_feedback_agent_node(state: dict) -> dict:
     return {
         "assistant_response": answer,
         "conversation_history": updated_history,
-        "interaction_status": "response_ready"
+        "interaction_status": "response_ready",
+        "llm_fallback_used": not generated,
     }

@@ -8,6 +8,7 @@ from langchain_core.messages import (
 )
 
 from app.llm import llm
+from app.llm_resilience import invoke_text_or_fallback
 
 
 system_prompt_path = Path(
@@ -123,14 +124,16 @@ def interview_response_agent_node(state: dict) -> dict:
     # GENERATE RESPONSE
     # -----------------------------------
 
-    response = llm.invoke(messages)
-
-    answer = response.content.strip()
-
-    if not answer:
-        raise ValueError(
-            "Interview Response Agent generated an empty response"
-        )
+    answer = invoke_text_or_fallback(
+        llm,
+        messages,
+        node_name="Interview Response Agent",
+        fallback=(
+            "I couldn't generate a response right now, but I've recorded "
+            "your message. We can continue with the current interview question."
+        ),
+    )
+    generated = not answer.startswith("I couldn't generate a response right now")
 
     # -----------------------------------
     # UPDATE CONVERSATION HISTORY
@@ -159,5 +162,6 @@ def interview_response_agent_node(state: dict) -> dict:
     return {
         "assistant_response": answer,
         "conversation_history": updated_history,
-        "interaction_status": "response_ready"
+        "interaction_status": "response_ready",
+        "llm_fallback_used": not generated,
     }

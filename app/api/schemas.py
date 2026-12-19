@@ -2,6 +2,12 @@
 from typing import Any, Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, ConfigDict, field_validator
+from datetime import datetime
+
+
+class GoogleLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credential: str = Field(min_length=20)
 
 
 # ==========================================
@@ -228,3 +234,21 @@ class InterviewEventResponse(BaseModel):
     interview_completed: bool | None = None
 
     final_evaluation_status: str | None = None
+
+
+
+class InterviewResultResponse(BaseModel):
+
+    session_id: str
+
+    status: str
+
+    final_evaluation_status: str
+
+    end_reason: str | None = None
+
+    created_at: datetime | None = None
+
+    completed_at: datetime | None = None
+
+    final_evaluation: dict[str, Any]
