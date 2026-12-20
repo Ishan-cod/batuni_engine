@@ -50,6 +50,10 @@ from app.api.schemas import (
     PublicQuestionResponse,
     SubmissionResultResponse,
 )
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from app.question_bank.admin_schemas import AdminCreateQuestionRequest
+from app.question_factory.topic_mapping import normalize_topic
 
 from app.api.schemas import GoogleLoginRequest
 from app.auth import (
@@ -247,6 +251,105 @@ def list_my_interviews(
 ):
     manager = get_session_manager(request)
     return {"interviews": manager.interview_repository.list_for_user(current_user.id)}
+
+
+# ==========================================
+# QUESTION BANK ADMIN
+# ==========================================
+
+def require_question_admin(current_user: User):
+
+    allowed_emails = {
+        email.strip().lower()
+        for email in os.getenv(
+            "QUESTION_ADMIN_EMAILS", ""
+        ).split(",")
+        if email.strip()
+    }
+
+    if not allowed_emails:
+        raise HTTPException(
+            status_code=503,
+            detail="Question admin is not configured.",
+        )
+
+    if current_user.email.lower() not in allowed_emails:
+        raise HTTPException(
+            status_code=403,
+            detail="You are not allowed to manage questions.",
+        )
+
+
+@app.get("/api/admin/questions/access")
+def check_question_admin_access(
+    current_user: User = Depends(get_current_user),
+):
+    require_question_admin(current_user)
+    return {"allowed": True}
+
+
+@app.post(
+    "/api/admin/questions",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_question(
+    payload: AdminCreateQuestionRequest,
+    current_user: User = Depends(get_current_user),
+):
+
+    require_question_admin(current_user)
+
+    question = payload.question.model_dump(exclude_none=True)
+
+    # Convert topics to the same tags used by Question Factory.
+    normalized_topics = []
+
+    for topic in question["topics"]:
+        normalized_topics.extend(normalize_topic(topic))
+
+    question["topics"] = list(dict.fromkeys(normalized_topics))
+
+    repository = DatabaseQuestionRepository(SessionLocal)
+
+    try:
+        saved = repository.create_next_version(
+            question,
+            status=payload.status,
+        )
+
+    except IntegrityError as exc:
+        logger.exception("Question version insertion failed")
+        raise HTTPException(
+            status_code=409,
+            detail="Could not create this question version.",
+        ) from exc
+
+    except SQLAlchemyError as exc:
+        logger.exception("Question database write failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Question database is temporarily unavailable.",
+        ) from exc
+
+    logger.info(
+        "Question created: %s v%s (%s)",
+        saved["question_id"],
+        saved["version"],
+        saved["status"],
+    )
+
+    return {
+        "question_id": saved["question_id"],
+        "version": saved["version"],
+        "status": saved["status"],
+        "title": saved["title"],
+        "topics": saved["topics"],
+        "message": (
+            "Question saved and available to the Question Factory."
+            if saved["status"] == "published"
+            else "Question saved as draft."
+        ),
+    }
 
 
 # ==========================================

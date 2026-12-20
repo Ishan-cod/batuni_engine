@@ -6,7 +6,7 @@ from sqlalchemy import String, cast, select
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from app.db.models.question import QuestionBankItem
-
+from sqlalchemy import String, and_, cast, func, select
 
 class DatabaseQuestionRepository:
     """PostgreSQL-backed implementation of the Question Factory repository."""
@@ -29,6 +29,7 @@ class DatabaseQuestionRepository:
         include_drafts: bool = False,
         exclude_question_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
+        
         excluded = exclude_question_ids or set()
         requested = {
             topic.lower().strip()
@@ -36,17 +37,45 @@ class DatabaseQuestionRepository:
             if isinstance(topic, str) and topic.strip()
         }
 
-        statement = select(QuestionBankItem).where(
-            QuestionBankItem.status.in_(
-                ["published", "draft"] if include_drafts else ["published"]
-            ),
-            QuestionBankItem.question_type == question_type,
+        eligible_statuses = (
+            ["published", "draft"]
+            if include_drafts
+            else ["published"]
+        )
+
+        # Find the newest eligible version of each question.
+        latest_versions = (
+            select(
+                QuestionBankItem.question_id.label("question_id"),
+                func.max(QuestionBankItem.version).label("version"),
+            )
+            .where(
+                QuestionBankItem.status.in_(eligible_statuses),
+                QuestionBankItem.question_type == question_type,
+            )
+            .group_by(QuestionBankItem.question_id)
+            .subquery()
+        )
+
+        statement = (
+            select(QuestionBankItem)
+            .join(
+                latest_versions,
+                and_(
+                    QuestionBankItem.question_id == latest_versions.c.question_id,
+                    QuestionBankItem.version == latest_versions.c.version,
+                ),
+            )
+            .where(
+                QuestionBankItem.status.in_(eligible_statuses)
+            )
         )
 
         if problem_type:
             statement = statement.where(
                 QuestionBankItem.problem_type == problem_type
             )
+
         if excluded:
             statement = statement.where(
                 QuestionBankItem.question_id.not_in(excluded)
@@ -95,3 +124,53 @@ class DatabaseQuestionRepository:
         with self._session_factory() as session:
             row = session.scalars(statement).first()
             return self._payload(row) if row is not None else None
+
+
+    def create_next_version(
+        self,
+        question: dict[str, Any],
+        *,
+        status: str,
+    ) -> dict[str, Any]:
+
+        question_id = question["question_id"]
+
+        with self._session_factory() as session:
+            with session.begin():
+
+                latest_version = session.scalar(
+                    select(func.max(QuestionBankItem.version)).where(
+                        QuestionBankItem.question_id == question_id
+                    )
+                ) or 0
+
+                version = int(latest_version) + 1
+
+                payload = dict(question)
+
+                payload.update({
+                    "question_id": question_id,
+                    "version": version,
+                    "status": status,
+                    "type": "dsa",
+                    "question_type": "coding",
+                    "problem_type": "dsa",
+                })
+
+                row = QuestionBankItem(
+                    question_id=question_id,
+                    version=version,
+                    status=status,
+                    question_type="coding",
+                    problem_type="dsa",
+                    difficulty=payload["difficulty"],
+                    title=payload["title"],
+                    topics=payload["topics"],
+                    duration_minutes=payload["duration_minutes"],
+                    payload=payload,
+                )
+
+                session.add(row)
+                session.flush()
+
+        return payload

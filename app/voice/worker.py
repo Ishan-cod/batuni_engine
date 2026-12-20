@@ -373,10 +373,8 @@ async def voice_worker(ctx: agents.JobContext):
         model=STT_MODEL,
         language=STT_LANGUAGE,
         sample_rate=STT_SAMPLE_RATE,
-        # Wait for 2 seconds of silence before finalizing an utterance.
-        # This prevents normal thinking pauses from submitting partial answers.
         extra_kwargs={
-            "endpointing": int(os.getenv("LIVEKIT_STT_ENDPOINTING_MS", "2000")),
+            "endpointing": int(os.getenv("LIVEKIT_STT_ENDPOINTING_MS", "10000")),
             "interim_results": True,
             "vad_events": True,
         },
