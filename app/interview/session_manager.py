@@ -17,9 +17,17 @@ from app.db.repositories.submission_repository import (
 from app.db.repositories.interaction_repository import (
     InteractionRepository,
 )
-from app.db.repositories.preparation_repository import PreparationRepository
+from app.db.repositories.preparation_repository import (
+    PreparationFingerprint,
+    PreparationRepository,
+)
+
 from app.db.repositories.interview_repository import InterviewRepository
 from fastapi.encoders import jsonable_encoder
+from app.practice.presets import (
+    build_quick_practice_fingerprint,
+    build_quick_practice_outputs,
+)
 
 class InterviewBusyError(RuntimeError):
     pass
@@ -87,6 +95,64 @@ class InterviewSessionManager:
 
         self.sessions: dict[str, dict] = {}
         self._sessions_lock = threading.RLock()
+
+
+
+    def _prepare_quick_practice(self, preparation_input: dict) -> dict:
+        """Build or load deterministic preparation, then select its first question."""
+
+        target_role = (preparation_input.get("target_role") or "").strip()
+        interview_focus = preparation_input.get("interview_focus", "general")
+        difficulty = preparation_input.get("difficulty", "medium")
+        company_name = preparation_input.get("company_name")
+
+        fingerprint_data = build_quick_practice_fingerprint(
+            target_role=target_role,
+            interview_focus=interview_focus,
+            difficulty=difficulty,
+            company_name=company_name,
+        )
+
+        fingerprint = PreparationFingerprint(**fingerprint_data)
+
+        # Reuse a previously stored deterministic preparation profile.
+        prepared = self.preparation_result_repository.get_completed(
+            fingerprint.input_fingerprint
+        )
+
+        if prepared is None:
+            outputs = build_quick_practice_outputs(
+                target_role=target_role,
+                interview_focus=interview_focus,
+                difficulty=difficulty,
+            )
+
+            # Persist through the same repository used by personalized interviews.
+            preparation_run_id = self.preparation_result_repository.save_completed(
+                fingerprint,
+                outputs,
+            )
+
+            prepared = {
+                "preparation_run_id": str(preparation_run_id),
+                **outputs,
+            }
+
+        # Use the existing Question Factory, not a second selection implementation.
+        question_result = self.question_factory_graph.invoke(
+            {
+                "interview_plan": prepared["interview_plan"],
+                "role_analysis": prepared["role_analysis"],
+                "asked_question_ids": [],
+            }
+        )
+
+        prepared.update(question_result)
+
+        return prepared
+
+
+
 
 
     def _persist_new_interview(
@@ -607,6 +673,55 @@ class InterviewSessionManager:
             self.sessions[session_id] = session
             return session
 
+
+
+    def get_workspace_restore_data(self, session_id: str) -> dict:
+        """Return safe workspace state, rebuilding the session from PostgreSQL if needed."""
+        session, lock = self._acquire_session_lock(session_id)
+        try:
+            if session["completed"]:
+                raise ValueError("This interview is already completed")
+
+            state = session["initial_state"]
+
+            # After the first candidate event, the latest question and code live
+            # in the LangGraph checkpoint. _restore_session recreates that
+            # checkpoint from durable PostgreSQL records after a process restart.
+            if session["interaction_started"]:
+                config = {"configurable": {"thread_id": session_id}}
+                snapshot = self.interaction_graph.get_state(config)
+                if snapshot and snapshot.values:
+                    state = dict(snapshot.values)
+
+            public_question = (
+                state.get("public_question")
+                or session["initial_state"].get("public_question")
+            )
+            if not isinstance(public_question, dict):
+                raise RuntimeError("The current public question could not be restored")
+
+            return {
+                "session_id": session_id,
+                "public_question": public_question,
+                "question_number": int(
+                    state.get("current_question_index")
+                    or session.get("current_question_index")
+                    or 1
+                ),
+                "max_questions": int(
+                    state.get("max_questions")
+                    or session.get("max_questions")
+                    or self.max_questions
+                ),
+                "interaction_status": (
+                    state.get("interaction_status") or "interview_ready"
+                ),
+                "current_code": state.get("current_code") or "",
+                "current_language": state.get("language") or "",
+                "status": "active" if session["interaction_started"] else "ready",
+            }
+        finally:
+            lock.release()
     # ---------------------------------------
     # START INTERVIEW
     # ---------------------------------------
@@ -617,16 +732,34 @@ class InterviewSessionManager:
         user_id: str,
     ) -> dict:
 
-        if not preparation_input.get("resume_text"):
-            raise ValueError("Resume text is required")
+        practice_mode = preparation_input.get(
+    "practice_mode",
+    "personalized",
+)
 
         if not preparation_input.get("target_role"):
             raise ValueError("Target role is required")
 
-        prepared = self.preparation_graph.invoke(
-            preparation_input
-        )
+        if practice_mode == "quick":
 
+            # Deterministic preset; no preparation LLM calls.
+            prepared = self._prepare_quick_practice(preparation_input)
+
+        elif practice_mode == "personalized":
+
+            if not preparation_input.get("resume_text"):
+                raise ValueError(
+                    "Resume text is required for a personalized interview"
+                )
+
+            # Keep the existing personalized preparation graph unchanged.
+            prepared = self.preparation_graph.invoke(
+                preparation_input
+            )
+
+        else:
+            raise ValueError("Unsupported practice mode")
+        
         selected_question = prepared.get("selected_question")
         public_question = prepared.get("public_question")
 

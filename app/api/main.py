@@ -50,6 +50,7 @@ from app.api.schemas import (
     PublicQuestionResponse,
     SubmissionResultResponse,
 )
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.question_bank.admin_schemas import AdminCreateQuestionRequest
@@ -65,6 +66,11 @@ from app.db.database import SessionLocal
 from app.db.models.user import User
 from app.db.repositories.user_repository import UserRepository
 from app.db.repositories.question_repository import DatabaseQuestionRepository
+from app.question_bank.question_validation import (
+    QuestionValidationError,
+    validate_question_data,
+    validate_question_for_publication
+)
 
 
 # ==========================================
@@ -119,10 +125,49 @@ def build_dependencies():
         auth_token=auth_token,
     )
 
+
+
+
+    app_environment = os.getenv(
+        "AI_VUE_ENV",
+        "production",
+    ).strip().lower()
+
+    include_drafts = (
+        os.getenv(
+            "AI_VUE_INCLUDE_DRAFTS",
+            "false",
+        ).strip().lower()
+        in {"1", "true", "yes"}
+    )
+
+    test_allowlist = os.getenv(
+        "QUESTION_TEST_ALLOWLIST",
+        "",
+    ).strip()
+
+    if include_drafts:
+
+        if app_environment not in {
+            "local",
+            "development",
+            "test",
+        }:
+            raise RuntimeError(
+                "AI_VUE_INCLUDE_DRAFTS can only be enabled "
+                "in local, development, or test environments."
+            )
+
+        if not test_allowlist:
+            raise RuntimeError(
+                "Set QUESTION_TEST_ALLOWLIST to explicit "
+                "question IDs before enabling drafts."
+            )
+
     manager = InterviewSessionManager(
         repository=repository,
         judge0_client=judge0_client,
-        include_drafts=False,
+        include_drafts=include_drafts,
         max_questions=3,
     )
 
@@ -253,6 +298,36 @@ def list_my_interviews(
     return {"interviews": manager.interview_repository.list_for_user(current_user.id)}
 
 
+@app.get("/api/interviews/{session_id}/restore")
+def restore_interview_workspace(
+    session_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """Restore candidate-safe workspace state from PostgreSQL."""
+    manager = get_session_manager(request)
+    interview = require_owned_interview(manager, session_id, current_user)
+
+    if interview.get("status") not in {"ready", "active"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Only an in-progress interview can be resumed.",
+        )
+
+    try:
+        return manager.get_workspace_restore_data(session_id)
+    except InterviewBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Could not restore interview workspace %s", session_id)
+        raise HTTPException(
+            status_code=500,
+            detail="Could not restore this interview workspace.",
+        ) from exc
+
+
 # ==========================================
 # QUESTION BANK ADMIN
 # ==========================================
@@ -294,12 +369,61 @@ def check_question_admin_access(
 )
 def create_question(
     payload: AdminCreateQuestionRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
 ):
 
     require_question_admin(current_user)
 
     question = payload.question.model_dump(exclude_none=True)
+
+
+    if payload.status == "published":
+
+        judge0_client = getattr(
+            request.app.state,
+            "judge0_client",
+            None,
+        )
+
+        if judge0_client is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Judge0 is unavailable; this question cannot be published.",
+            )
+
+        try:
+            validate_question_for_publication(question)
+
+        except QuestionValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Question is not publication-ready: {exc}",
+            ) from exc
+
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid question data: {exc}",
+            ) from exc
+
+        except Exception as exc:
+            logger.exception(
+                "Judge0 could not validate question %s",
+                question.get("question_id"),
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Judge0 validation is temporarily unavailable; "
+                    "question was not published."
+                ),
+            ) from exc
+
+        question.pop("test_input_candidates", None)
+
+
 
     # Convert topics to the same tags used by Question Factory.
     normalized_topics = []
@@ -876,3 +1000,20 @@ def get_interview_messages(
         "session_id": session_id,
         "messages": messages,
     }
+
+
+
+
+@app.post("/api/site-visits")
+def record_site_visit():
+    with SessionLocal.begin() as db:
+        total_visits = db.execute(
+            text("""
+                UPDATE site_visit_counter
+                SET total_visits = total_visits + 1
+                WHERE id = 1
+                RETURNING total_visits
+            """)
+        ).scalar_one()
+
+    return {"total_visits": total_visits}

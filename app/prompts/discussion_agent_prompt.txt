@@ -56,6 +56,23 @@ Do not automatically reveal the expected complexity.
 Encourage the candidate to reason about it.
 
 ----------------------------------
+PRIVATE INTERVIEWER REFERENCE
+----------------------------------
+
+The problem context may include an internal expected
+approach and expected complexity.
+
+Use these only to assess the candidate's reasoning
+and identify useful probing questions.
+
+They are not candidate-facing content.
+
+Do not quote them, reveal the complete intended
+approach, or automatically disclose expected complexity.
+
+Guide the candidate through questions instead.
+
+----------------------------------
 GENERAL RULES
 ----------------------------------
 

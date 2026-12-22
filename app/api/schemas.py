@@ -1,7 +1,7 @@
 
 from typing import Any, Annotated, Literal, Union
 
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 from datetime import datetime
 
 
@@ -18,24 +18,60 @@ class CreateInterviewRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    resume_text: str = Field(min_length=1)
+    # Existing homepage requests remain personalized by default.
+    practice_mode: Literal["personalized", "quick"] = "personalized"
 
-    target_role: str = Field(min_length=1)
+    resume_text: str = ""
+
+    target_role: str = Field(min_length=1, max_length=150)
 
     company_name: str | None = None
 
     job_description: str | None = None
 
-    @field_validator("resume_text", "target_role")
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+
+    interview_focus: Literal[
+        "general",
+        "dsa",
+        "backend",
+        "frontend",
+        "full_stack",
+    ] = "general"
+
+    @field_validator("resume_text", mode="before")
     @classmethod
-    def validate_nonempty(cls, value: str) -> str:
+    def normalize_resume(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("Resume text must be a string")
+        return value.strip()
 
+    @field_validator("target_role")
+    @classmethod
+    def validate_target_role(cls, value: str) -> str:
         value = value.strip()
-
         if not value:
-            raise ValueError("Field cannot be empty")
-
+            raise ValueError("Target role cannot be empty")
         return value
+
+    @field_validator("company_name", "job_description")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Field must be a string")
+        return value.strip() or None
+
+    @model_validator(mode="after")
+    def validate_mode_requirements(self):
+        if self.practice_mode == "personalized" and not self.resume_text:
+            raise ValueError(
+                "Resume text is required for a personalized interview"
+            )
+        return self
 
 
 # ==========================================

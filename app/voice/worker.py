@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -43,9 +44,23 @@ STT_SAMPLE_RATE = 16000
 AUDIO_SAMPLE_RATE = 44100
 MAX_QUEUE_SIZE = 128
 MAX_TRANSCRIPT_CHARS = 10000
+STT_ENDPOINTING_MS = int(os.getenv("LIVEKIT_STT_ENDPOINTING_MS", "700"))
+STT_TURN_PAUSE_MS = int(os.getenv("LIVEKIT_STT_TURN_PAUSE_MS", "1800"))
 
 
 server = AgentServer()
+
+
+def normalize_tts_text(value: str) -> str:
+    """Normalize streamed punctuation before sending text to TTS."""
+    text = str(value or "")
+    # LLM token boundaries can leave punctuation separated from the word.
+    # Cartesia may read a spaced full stop as the word "dot".
+    text = re.sub(r"[ \t]+([,.;:!?])", r"\1", text)
+    text = re.sub(r"([([{])\s+", r"\1", text)
+    text = re.sub(r"\s+([)\]}])", r"\1", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return text.strip()
 
 
 async def publish_audio(stream, audio_source):
@@ -109,20 +124,117 @@ async def voice_worker(ctx: agents.JobContext):
 
         await room.local_participant.publish_data(
             json.dumps(payload, ensure_ascii=False),
-            reliable=(event_type == "final_transcript"),
+            reliable=(event_type in {"speech_started", "final_transcript"}),
             destination_identities=[participant_identity],
             topic=VOICE_STT_TOPIC,
         )
 
     async def consume_stt_events(stt_stream, participant_identity: str):
-        """Aggregate STT segments and emit one final transcript per utterance."""
+        """Coalesce speech segments separated by short pauses into one answer."""
 
-        final_segments = []
+        utterance_segments: list[str] = []
+        current_speech_segments: list[str] = []
+        finalize_task: asyncio.Task | None = None
+        speech_chunk_started = False
+
+        def append_current_segment(text: str) -> None:
+            text = " ".join((text or "").split()).strip()
+            if not text:
+                return
+
+            combined = " ".join(current_speech_segments).strip()
+            if not combined:
+                current_speech_segments.append(text)
+                return
+
+            # FINAL_TRANSCRIPT and END_OF_SPEECH can contain the same text,
+            # or END_OF_SPEECH may provide a cumulative version of this chunk.
+            if text == combined or text == current_speech_segments[-1]:
+                return
+            if combined.startswith(text) or combined.endswith(text):
+                return
+            if text.startswith(combined):
+                current_speech_segments[:] = [text]
+                return
+
+            current_speech_segments.append(text)
+
+        def finish_current_speech_segment(
+            end_text: str = "",
+            *,
+            preserve_repetition: bool,
+        ) -> None:
+            end_text = " ".join((end_text or "").split()).strip()
+            previous_text = " ".join(utterance_segments).strip()
+
+            # Some STT providers return the complete utterance at END_OF_SPEECH
+            # rather than only the latest speech chunk. Prefer that cumulative
+            # result when it includes already buffered words.
+            if end_text and previous_text and end_text.startswith(previous_text):
+                utterance_segments[:] = [end_text]
+                current_speech_segments.clear()
+                return
+
+            if end_text:
+                append_current_segment(end_text)
+
+            current_text = " ".join(current_speech_segments).strip()
+            current_speech_segments.clear()
+            if not current_text:
+                return
+
+            # Ignore a duplicated END_OF_SPEECH event with no new speech, but
+            # preserve genuine repeated phrases after a new START_OF_SPEECH.
+            if (
+                not preserve_repetition
+                and utterance_segments
+                and current_text == utterance_segments[-1]
+            ):
+                return
+
+            utterance_segments.append(current_text)
+
+        async def publish_final_transcript() -> None:
+            transcript = " ".join(utterance_segments + current_speech_segments).strip()
+            utterance_segments.clear()
+            current_speech_segments.clear()
+
+            if not transcript:
+                return
+
+            transcript = transcript[:MAX_TRANSCRIPT_CHARS]
+            utterance_id = str(uuid4())
+            logger.info(
+                "[STT] Final transcript | participant=%s | chars=%s | id=%s",
+                participant_identity,
+                len(transcript),
+                utterance_id,
+            )
+            await publish_stt_event(
+                "final_transcript",
+                participant_identity,
+                text=transcript,
+                utterance_id=utterance_id,
+            )
+
+        async def finalize_after_pause() -> None:
+            await asyncio.sleep(max(STT_TURN_PAUSE_MS, 250) / 1000)
+            await publish_final_transcript()
+
+        async def cancel_pending_finalize() -> None:
+            nonlocal finalize_task
+            if finalize_task and not finalize_task.done():
+                finalize_task.cancel()
+                await asyncio.gather(finalize_task, return_exceptions=True)
+            finalize_task = None
 
         try:
             async for event in stt_stream:
                 if event.type == SpeechEventType.START_OF_SPEECH:
-                    final_segments.clear()
+                    # A new speech chunk has started. Cancel the pending timer,
+                    # but preserve all earlier chunks in this same answer.
+                    speech_chunk_started = True
+                    await cancel_pending_finalize()
                     await publish_stt_event(
                         "speech_started",
                         participant_identity,
@@ -133,58 +245,58 @@ async def voice_worker(ctx: agents.JobContext):
                     if event.alternatives:
                         interim_text = event.alternatives[0].text.strip()
                         if interim_text:
+                            committed = " ".join(
+                                utterance_segments + current_speech_segments
+                            ).strip()
+                            combined = f"{committed} {interim_text}".strip()
                             await publish_stt_event(
                                 "interim_transcript",
                                 participant_identity,
-                                text=interim_text[:MAX_TRANSCRIPT_CHARS],
+                                text=combined[:MAX_TRANSCRIPT_CHARS],
                             )
                     continue
 
                 if event.type == SpeechEventType.FINAL_TRANSCRIPT:
                     if event.alternatives:
-                        final_text = event.alternatives[0].text.strip()
-                        if final_text:
-                            final_segments.append(final_text)
+                        append_current_segment(event.alternatives[0].text)
                     continue
 
                 if event.type == SpeechEventType.END_OF_SPEECH:
-                    # LiveKit documents the END_OF_SPEECH alternative as the
-                    # combined final transcript when the provider supplies it.
-                    end_text = ""
-                    if event.alternatives:
-                        end_text = event.alternatives[0].text.strip()
-
-                    transcript = end_text or " ".join(final_segments)
-                    transcript = transcript.strip()
-                    final_segments.clear()
-
-                    if not transcript:
-                        continue
-
-                    utterance_id = str(uuid4())
-                    logger.info(
-                        "[STT] Final transcript | participant=%s | chars=%s | id=%s",
-                        participant_identity,
-                        len(transcript),
-                        utterance_id,
+                    end_text = (
+                        event.alternatives[0].text
+                        if event.alternatives
+                        else ""
                     )
-
-                    await publish_stt_event(
-                        "final_transcript",
-                        participant_identity,
-                        text=transcript[:MAX_TRANSCRIPT_CHARS],
-                        utterance_id=utterance_id,
+                    finish_current_speech_segment(
+                        end_text,
+                        preserve_repetition=speech_chunk_started,
                     )
+                    speech_chunk_started = False
+
+                    await cancel_pending_finalize()
+                    if utterance_segments or current_speech_segments:
+                        finalize_task = asyncio.create_task(
+                            finalize_after_pause()
+                        )
+
+            # Flush any remaining final words when the audio track ends normally.
+            if finalize_task and not finalize_task.done():
+                await finalize_task
+            elif utterance_segments or current_speech_segments:
+                await publish_final_transcript()
 
         except asyncio.CancelledError:
+            await cancel_pending_finalize()
             raise
         except Exception:
+            await cancel_pending_finalize()
             logger.exception(
                 "[STT] Transcript event consumer failed for %s",
                 participant_identity,
             )
             raise
         finally:
+            await cancel_pending_finalize()
             await stt_stream.aclose()
 
     async def process_candidate_audio_track(track, participant):
@@ -367,14 +479,18 @@ async def voice_worker(ctx: agents.JobContext):
         sample_rate=AUDIO_SAMPLE_RATE,
         extra_kwargs={
             "max_buffer_delay_ms": 0,
+            "emotion": "curious",
+            "speed": 0.90,
         },
     )
     stt = inference.STT(
         model=STT_MODEL,
         language=STT_LANGUAGE,
         sample_rate=STT_SAMPLE_RATE,
+        # The provider endpoint marks a pause; our separate turn-pause timer
+        # coalesces short pauses before publishing a final candidate answer.
         extra_kwargs={
-            "endpointing": int(os.getenv("LIVEKIT_STT_ENDPOINTING_MS", "10000")),
+            "endpointing": STT_ENDPOINTING_MS,
             "interim_results": True,
             "vad_events": True,
         },
@@ -387,10 +503,13 @@ async def voice_worker(ctx: agents.JobContext):
     await room.local_participant.publish_track(audio_track)
 
     logger.info(
-        "Voice worker ready | TTS=%s | STT=%s | STT language=%s",
+        "Voice worker ready | TTS=%s | STT=%s | language=%s | "
+        "endpointing=%sms | turn_pause=%sms",
         TTS_MODEL,
         STT_MODEL,
         STT_LANGUAGE,
+        STT_ENDPOINTING_MS,
+        STT_TURN_PAUSE_MS,
     )
 
     try:
@@ -440,6 +559,12 @@ async def voice_worker(ctx: agents.JobContext):
                     sequence = event.get("sequence")
 
                     if not isinstance(text, str) or not text.strip():
+                        continue
+
+                    text = normalize_tts_text(text)
+                    # Never ask TTS to vocalize a punctuation-only fragment.
+                    if not text or not any(char.isalnum() for char in text):
+                        logger.debug("Skipped punctuation-only TTS fragment")
                         continue
 
                     if len(text) > 5000:

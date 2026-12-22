@@ -392,6 +392,101 @@ class Judge0Client:
 
         return final_results
 
+
+
+    def run_program(
+        self,
+        source_code: str,
+        language: str,
+        stdin: str,
+        execution_limits: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Run a trusted program without comparing expected output."""
+
+        if not source_code.strip():
+            raise ValueError("Source code is empty")
+
+        lang_id = self.language_id(language)
+
+        cpu_time_limit = (
+            execution_limits.get("time_limit_ms", 2000) / 1000
+        )
+        memory_limit = (
+            execution_limits.get("memory_limit_mb", 256) * 1000
+        )
+
+        created = self._request(
+            "POST",
+            "/submissions",
+            params={
+                "base64_encoded": "false",
+                "wait": "false",
+            },
+            json={
+                "source_code": source_code,
+                "language_id": lang_id,
+                "stdin": stdin,
+                "cpu_time_limit": cpu_time_limit,
+                "memory_limit": memory_limit,
+            },
+        )
+
+        token = created.get("token") if isinstance(created, dict) else None
+
+        if not token:
+            raise RuntimeError(
+                f"Judge0 did not return a submission token: {created}"
+            )
+
+        deadline = time.monotonic() + self.poll_timeout
+
+        while True:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "Judge0 reference execution timed out"
+                )
+
+            result = self._request(
+                "GET",
+                f"/submissions/{token}",
+                params={"base64_encoded": "true"},
+            )
+
+            if not isinstance(result, dict):
+                raise RuntimeError(
+                    f"Unexpected Judge0 submission response: {result}"
+                )
+
+            status = result.get("status") or {}
+
+            status_id = (
+                status.get("id")
+                if isinstance(status, dict)
+                else result.get("status_id")
+            )
+
+            if status_id not in (1, 2):
+                result = self.decode_result_fields(dict(result))
+
+                return {
+                    "status_id": status_id,
+                    "status": (
+                        status.get("description")
+                        if isinstance(status, dict)
+                        else STATUS_NAMES.get(status_id, "Unknown")
+                    ),
+                    "stdout": result.get("stdout"),
+                    "stderr": result.get("stderr"),
+                    "compile_output": result.get("compile_output"),
+                    "message": result.get("message"),
+                    "time": result.get("time"),
+                    "memory": result.get("memory"),
+                }
+
+            time.sleep(self.poll_interval)
+
+
+
     # ==========================================
     # CLOSE HTTP CLIENT
     # ==========================================

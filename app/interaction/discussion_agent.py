@@ -42,7 +42,11 @@ def discussion_agent_node(state: dict) -> dict:
     question_context = {
         "title": question.get("title"),
         "statement": question.get("statement"),
-        "constraints": question.get("constraints", [])
+        "constraints": question.get("constraints", []),
+
+        # Internal interviewer context only.
+        "expected_approach": question.get("expected_approach"),
+        "expected_complexity": question.get("expected_complexity"),
     }
 
     current_code = state.get(
